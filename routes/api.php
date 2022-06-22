@@ -24,6 +24,8 @@ $api->version('v1', ['middleware' => ['api']], function (Router $api) {
 
     });
 
+    $api->any('/', 'App\Http\Controllers\Controller@frontpage');
+
     /*
      *  External Callbacks
     */
@@ -31,8 +33,6 @@ $api->version('v1', ['middleware' => ['api']], function (Router $api) {
         $api->any('/aggregation/game/balance', 'App\Http\Controllers\Slotlayer\CallbackController@balanceDkTunnel');
         $api->any('/aggregation/game/bet', 'App\Http\Controllers\Slotlayer\CallbackController@result');
     });
-
-    $api->any('/', 'App\Http\Controllers\Controller@frontpage');
 
     /*
      *  External Callbacks
@@ -54,8 +54,7 @@ $api->version('v1', ['middleware' => ['api']], function (Router $api) {
         $api->get('/testRetrieveAccessProfiles', 'App\Models\Slotlayer\AccessProfiles@testRetrieve');
         $api->get('/testBalanceCallback/game/bet', 'App\Http\Controllers\Slotlayer\CallbackController@testBalanceCallback');
         $api->get('/testBalanceCallback/game/balance', 'App\Http\Controllers\Slotlayer\CallbackController@testBalanceCallback');
-
-        $api->get('/temporary/evoplay_endpoint', 'App\Http\Controllers\Slotlayer\EvoplayController@endpoint');
+        $api->any('/temporary/evoplay_endpoint', 'App\Http\Controllers\Slotlayer\EvoplayController@endpoint');
     });
 
     $api->group(['prefix' => 'data'], function (Router $api) {

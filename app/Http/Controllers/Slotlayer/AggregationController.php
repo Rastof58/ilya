@@ -83,16 +83,16 @@ class AggregationController extends \App\Http\Controllers\Controller
         $validator = Validator::make($request->all(), [
             'apikey' => ['required', 'min:12', 'max:155'],
             'apikey_owner' => ['required', 'min:2', 'max:40'],
-            'game' => ['required', 'min:3', 'max:100'],
+            'game' => ['required', 'min:2', 'max:100'],
             'currency' => ['required', 'min:2', 'max:7'],
         ]);
 
-        if ($validator->stopOnFirstFailure()->fails()) {
-            return response()->json(['status' => 400, 'error' => 'Validation of request form failed.', 'validation_messages' => $validator->errors(), 'request_ip' => $_SERVER['REMOTE_ADDR']])->setStatusCode(400);
-        }
-
         //$ip = $_SERVER['REMOTE_ADDR'];
         $ip = $request->header('CF-Connecting-IP');
+
+        if ($validator->stopOnFirstFailure()->fails()) {
+            return response()->json(['status' => 400, 'error' => 'Validation of request form failed.', 'validation_messages' => $validator->errors(), 'request_ip' => $ip])->setStatusCode(400);
+        }
 
         $selectParentApiSettings = GameoptionsParent::where('apikey_parent', $request->apikey)->first();
 
@@ -259,20 +259,20 @@ class AggregationController extends \App\Http\Controllers\Controller
         $validator = Validator::make($request->all(), [
             'apikey' => ['required', 'min:20', 'max:255'],
             'apikey_owner' => ['required', 'min:2', 'max:40'],
-            'game' => ['required', 'min:3', 'max:100'],
+            'game' => ['required', 'min:2', 'max:100'],
             'playerid' => ['required', 'min:3', 'max:100', 'regex:/^[^(\|\]`!%^&=};:?><’)]*$/'],
             'extra_currency' => ['min:2', 'max:7'],
             'currency' => ['required', 'min:2', 'max:7'],
         ]);
 
 
-
-        if ($validator->stopOnFirstFailure()->fails()) {
-            return response()->json(['status' => 400, 'error' => 'Validation of request form failed.', 'validation_messages' => $validator->errors(), 'request_ip' => $_SERVER['REMOTE_ADDR']])->setStatusCode(400);
-        }
-
         //$ip = $_SERVER['REMOTE_ADDR'];
         $ip = $request->header('CF-Connecting-IP');
+
+        if ($validator->stopOnFirstFailure()->fails()) {
+            return response()->json(['status' => 400, 'error' => 'Validation of request form failed.', 'validation_messages' => $validator->errors(), 'request_ip' => $ip])->setStatusCode(400);
+        }
+
 
         if(str_contains($request->playerid, '-') || str_contains($request->playerid, '.')) {
             return response()->json([

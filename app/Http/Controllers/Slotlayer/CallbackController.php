@@ -57,55 +57,30 @@ class CallbackController extends \App\Http\Controllers\Controller
      * @return \Illuminate\Http\JsonResponse
      */
     public function balanceDkTunnel(Request $request)
-    {   
-            if(!env('APP_ENV') === 'staging') {
-                if($_SERVER['REMOTE_ADDR'] !== '51.89.65.49') {
-                    Log::warning('Callback from weird IP:'.$_SERVER['REMOTE_ADDR']);
-                    return;
-                }
-            }
+    {          
+        $getUsername = $request['playerid'];
+        $explodeUsername = explode('.', $getUsername);
+        $currency = $explodeUsername[1];
+        $extra_currency = $request['currency'];
+        $playerId = $explodeUsername[2];
+        $findoperator = Gameoptions::where('id', $explodeUsername[0])->first();
+        $findoperatorParent = GameoptionsParent::where('apikey_parent', $findoperator->parent_key)->first();
 
-            $getUsername = $request['playerid'];
-            $explodeUsername = explode('.', $getUsername);
-            //$getSession = Players::where('player_id', $explodeUsername[1])->where('casino_id', $explodeUsername[0])->first();
+        $baseurl = $findoperatorParent->callbackurl;
+        $url = $baseurl.'/balance';
+        $response = Http::get($url, [
+            'type' => 'balance_request',
+            'currency' => $currency,
+            'playerid' => $playerId,
+        ]);
 
-            $currency = $explodeUsername[1];
-            $extra_currency = $request['currency'];
-            $playerId = $explodeUsername[2];
-            $findoperator = Gameoptions::where('id', $explodeUsername[0])->first();
-            $findoperatorParent = GameoptionsParent::where('apikey_parent', $findoperator->parent_key)->first();
+        $http_code = $response->status();
+        $responsecurl = json_decode($response, true); 
 
-            $baseurl = $findoperatorParent->callbackurl;
-            $prefix = $findoperatorParent->slots_prefix;
-            $url = $baseurl.$prefix.'/balance?currency='.$currency.'&extra_currency='.$extra_currency.'&playerid='.$playerId;
-            $curlcatalog = curl_init();
-                curl_setopt_array($curlcatalog, array(
-                CURLOPT_URL => $url,
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_ENCODING => '',
-                CURLOPT_MAXREDIRS => 1,
-                CURLOPT_TIMEOUT => 0,
-                CURLOPT_POST => 0,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
-                CURLOPT_CUSTOMREQUEST => 'GET',
-                CURLOPT_HTTPHEADER => array(
-                "Content-Type: application/json"
-              ),
-            ));
-
-            $responsecurl = curl_exec($curlcatalog);
-            $http_code = curl_getinfo($curlcatalog, CURLINFO_HTTP_CODE);
-            curl_close($curlcatalog);
-            $responsecurl = json_decode($responsecurl, true); 
-
-
-            if($http_code !== 200) {
-                CallbackErrors::insertCallbackError($findoperator->parent_key, $findoperator->ownedBy, '500', 'Callback Error, please see request to see full URL. Http code: '.$http_code, $url);
-            }
-
-            if(isset($responsecurl['result'])) {
-
+        if($http_code !== 200) {
+            CallbackErrors::insertCallbackError($findoperator->parent_key, $findoperator->ownedBy, '500', 'Callback Error, please see request to see full URL. Http code: '.$http_code, $url);
+        }
+        if(isset($responsecurl['result'])) {
             return response()->json([
                 'result' => ([
                     'balance' => floatval($responsecurl['result']['balance']),
@@ -114,89 +89,135 @@ class CallbackController extends \App\Http\Controllers\Controller
                 'id' => 0,
                 'jsonrpc' => '2.0'
             ])->setStatusCode(200);
-            } else {
-                CallbackErrors::insertCallbackError($findoperator->parent_key, $findoperator->ownedBy, '500', 'No array with balance response while status code still was 200.', $url);
-            }
+        } else {
+            CallbackErrors::insertCallbackError($findoperator->parent_key, $findoperator->ownedBy, '500', 'No array with balance response while status code still was 200.', $url);
         }
+    }
+
    /**
      * @param result slotmachine
      * @return \Illuminate\Http\JsonResponse
      */
     public function result(Request $request)
     {
-            if(!env('APP_ENV') === 'staging') {
-                if($_SERVER['REMOTE_ADDR'] !== '51.89.65.49') {
-                    Log::warning('Callback from weird IP:'.$_SERVER['REMOTE_ADDR']);
-                    return;
-                }
+        $security_timestamp = $request['t'];
+        $security_secret = 'oPPaManZDBigDick';
+        $security_sign = $request['sign'];
+        $transactionRef = $request['tx_id'];
+        $checkSign = hash_hmac('md5', $security_timestamp.$transactionRef, $security_secret);
+        
+        if($security_sign !== $checkSign) {
+            Log::critical('Weird callback coming in. '.$request);
+            die(500);
+        }
+
+        $getUsername = $request['playerid'];
+        $explodeUsername = explode('.', $getUsername);
+        $currency = $explodeUsername[1];
+        $extra_currency = $request['currency'];
+        $playerId = $explodeUsername[2];
+        $roundId = $request['roundid'];
+        $final = $request['final'];
+        $findoperator = Gameoptions::where('id', $explodeUsername[0])->first();
+        $withdraw = intval($request['bet']);
+        $bonusmode = $request['bonusmode'];
+        $deposit = intval($request['win']);
+        $gameId = $request['gameid'];
+        $gameProvider = $request['gameprovider'];
+        $concatProviderTransactionRef = $gameProvider.':'.$transactionRef;
+        $findoperatorParent = GameoptionsParent::where('apikey_parent', $findoperator->parent_key)->first();
+        //Create signature based on unix timestamp & operator's secret key
+        $timestamp = time(); 
+        $verifySign = hash_hmac('md5', $roundId.'-'.$timestamp, $findoperatorParent->operator_secret);
+
+        if($findoperator->native_currency !== "USD") {
+            $exchange = CurrencyPrices::cachedPrices($findoperator->native_currency);
+        } else { 
+            $exchange = 1.00;
+        }
+
+        $OperatorTransactions = GametransactionsLive::create([
+            'casinoid' => $findoperator->id, 
+            'currency' => $findoperator->native_currency, 
+            'player' => $playerId, 
+            'ownedBy' => $findoperator->ownedBy, 
+            'bet' => $withdraw, 
+            'win' => $deposit, 
+            'access_profile' => $findoperatorParent->access_profile, 
+            'gameid' => $gameId, 
+            'txid' => $concatProviderTransactionRef, 
+            'roundid' => $roundId, 
+            'usd_exchange' => $exchange, 
+            'callback_state' => '1', 
+            'type' => 'external_game', 
+            'rawdata' => '[]'
+        ]);
+
+        $baseurl = $findoperatorParent->callbackurl;
+
+        if($final === "1") {
+            $totalBet = $request['totalBet'];
+            $totalWin = $request['totalWin'];
+        } else {
+            $totalBet = NULL;
+            $totalWin = NULL;
+        }
+        $url = $baseurl.'/bet';
+        $response = Http::post($url, [
+            'type' => 'game_transaction',
+            'currency' => $currency,
+            'gameid' => $gameId,
+            'gameprovider' => $gameProvider,
+            'playerid' => $playerId,
+            'roundid' => $roundId,
+            'tx_id' => $concatProviderTransactionRef,
+            'bet' => $withdraw,
+            'win' => $deposit,
+            'bonusmode' => $bonusmode,
+            'final' => $final,
+            't' => $timestamp,
+            'sign' => $verifySign,
+            'final' => $final,
+            'totalBet' => $totalBet,
+            'totalWin' => $totalWin,
+        ]);
+
+        $status = $response->status();
+        $responsecurl = json_decode($response, true);
+
+        if($status !== 200) {
+            if($status !== 402) {
+                if(isset($responsecurl['message'])) {
+                    $operatorMessage = $responsecurl['message'];
+                } else { $operatorMessage = 'n/a'; }
+                $error = array('error' => 'Casino has indicated error. Main apikey: '.$findoperatorParent->apikey_parent.', sub-operator id '.$findoperator->id.', operator callback url '.$url, 'txid' => $transactionRef, 'player' => $playerId);
+                CallbackErrors::insertCallbackError($findoperator->parent_key, $findoperator->ownedBy, $status, 'Operator has returned an error. Operator message: '.$operatorMessage.'. Main apikey: '.$findoperatorParent->apikey_parent.', sub-operator id '.$findoperator->id.', operator callback url '.$url.', txid '.$transactionRef.', player '.$playerId, $url);
+                $OperatorTransactions->update(['callback_state' => 0, 'rawdata' => json_encode($error)]);
             }
+        }
 
-            $getUsername = $request['playerid'];
-            $explodeUsername = explode('.', $getUsername);
-            //$getSession = Players::where('player_id', $explodeUsername[1])->where('casino_id', $explodeUsername[0])->first();
+        if(isset($responsecurl['result'])) {
+            $returnBalance = $responsecurl['result']['balance'];
 
-            $currency = $explodeUsername[1];
-            $extra_currency = $request['currency'];
-            $playerId = $explodeUsername[2];
-            $roundId = $request['roundid'];
-            $final = $request['final'];
-            $findoperator = Gameoptions::where('id', $explodeUsername[0])->first();
-            $withdraw = intval($request['bet']);
-            $deposit = intval($request['win']);
+            /* Below is if you wish to activate additional security by requesting each callback with a signature based on the balance returned & operator secret 
 
-            $findoperatorParent = GameoptionsParent::where('apikey_parent', $findoperator->parent_key)->first();
-
-            if($findoperator->native_currency !== "USD") {
-                $exchange = CurrencyPrices::cachedPrices($findoperator->native_currency);
-            } else { 
-                $exchange = 1.00;
+            if(isset($responsecurl['message'])) {
+                $verifyReturnSignature = hash_hmac('md5', $returnBalance, $findoperatorParent->operator_secret);
+                $returnSignature = $responsecurl['message'];
+                if($verifyReturnSignature !== $returnSignature) {
+                    $error = array('error' => 'Return signature hash incorrect. Main apikey: '.$findoperatorParent->apikey_parent.', sub-operator id '.$findoperator->id.', operator callback url '.$url, 'txid' => $transactionRef, 'player' => $playerId);
+                    CallbackErrors::insertCallbackError($findoperator->parent_key, $findoperator->ownedBy, '401', 'Return Signature Incorrect on callback, your return signature in message '.$returnSignature.' and expected '.$verifyReturnSignature.'. Main apikey: '.$findoperatorParent->apikey_parent.', sub-operator id '.$findoperator->id.', operator callback url '.$url.', txid '.$transactionRef.', player '.$playerId, $url);
+                    $OperatorTransactions->update(['callback_state' => 0, 'rawdata' => json_encode($error)]);
+                  die(401);
+               }
+            } else {
+                $error = array('error' => 'Return signature hash missing in message field. Main apikey: '.$findoperatorParent->apikey_parent.', sub-operator id '.$findoperator->id.', operator callback url '.$url, 'txid' => $transactionRef, 'player' => $playerId);
+                CallbackErrors::insertCallbackError($findoperator->parent_key, $findoperator->ownedBy, '401', 'Return signature hash completely missing in message field. Main apikey: '.$findoperatorParent->apikey_parent.', sub-operator id '.$findoperator->id.', operator callback url '.$url.', txid '.$transactionRef.', player '.$playerId, $url);
+                $OperatorTransactions->update(['callback_state' => 0, 'rawdata' => json_encode($error)]);
+                   die(401);
             }
-            $gameId = $request['gameid'];
-            $gameProvider = $request['gameprovider'];
+            */
 
-            $transactionRef = $roundId.rand('100', '9999');
-            $totalBet = intval($request['bet']);
-            $totalWin = intval($request['win']);
-
-            $OperatorTransactions = GametransactionsLive::create(['casinoid' => $findoperator->id, 'currency' => $findoperator->native_currency, 'player' => $playerId, 'ownedBy' => $findoperator->ownedBy, 'bet' => $withdraw, 'win' => $deposit, 'access_profile' => $findoperatorParent->access_profile, 'gameid' => $gameId, 'txid' => $transactionRef, 'roundid' => $roundId, 'usd_exchange' => $exchange, 'callback_state' => '1', 'type' => 'external_game', 'rawdata' => '[]']);
-            $baseurl = $findoperatorParent->callbackurl;
-            $prefix = $findoperatorParent->slots_prefix;
-            $verifySign = sha1($findoperatorParent->apikey_parent.'^'.$findoperatorParent->operator_secret.'^'.$roundId);
-
-            if($final === "1") {
-                    //$totalTxs = GametransactionsLive::where('roundid', '=', $roundId)->where('player', '=', $playerId)->get();
-                    //$totalWin = $totalTxs->sum('win');
-                    //$totalBet = $totalTxs->sum('bet');
-                $url = $baseurl.$prefix.'/bet?currency='.$currency.'&extra_currency='.$extra_currency.'&gameprovider='.$gameProvider.'&gameid='.$gameId.'&roundid='.$roundId.'&playerid='.$playerId.'&bet='.$withdraw.'&win='.$deposit.'&bonusmode=0&final='.$final.'&totalBet='.$totalBet.'&totalWin='.$totalWin.'&sign='.$verifySign;
-                    //$processGgr = GametransactionsLive::processGgr($request['gameid'], $findoperator->id, $totalWin, $totalBet);        
-                
-                } else {
-                $url = $baseurl.$prefix.'/bet?currency='.$currency.'&extra_currency='.$extra_currency.'&gameprovider='.$gameProvider.'&gameid='.$gameId.'&roundid='.$roundId.'&playerid='.$playerId.'&bet='.$withdraw.'&win='.$deposit.'&bonusmode=0&final='.$final.'&sign='.$verifySign;
-                }
-
-            $curlcatalog = curl_init();
-                curl_setopt_array($curlcatalog, array(
-                CURLOPT_URL => $url,
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_ENCODING => '',
-                CURLOPT_MAXREDIRS => 1,
-                CURLOPT_TIMEOUT => 0,
-                CURLOPT_POST => 0,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
-                CURLOPT_CUSTOMREQUEST => 'GET',
-                CURLOPT_HTTPHEADER => array(
-                "Content-Type: application/json"
-              ),
-            ));
-
-
-            $responsecurl = curl_exec($curlcatalog);
-            curl_close($curlcatalog);
-
-            $responsecurl = json_decode($responsecurl, true); 
-
-            if(isset($responsecurl['result'])) {
             return response()->json([
                 'result' => ([
                     'balance' => floatval($responsecurl['result']['balance']),
@@ -205,14 +226,12 @@ class CallbackController extends \App\Http\Controllers\Controller
                 'id' => 0,
                 'jsonrpc' => '2.0'
             ])->setStatusCode(200);
-                } else {
-                $error = array('error' => 'Error callback, main apikey: '.$findoperatorParent->apikey_parent.', sub-operator id '.$findoperator->id.', operator callback url '.$url, 'txid' => $transactionRef, 'player' => $playerId);
-                CallbackErrors::insertCallbackError($findoperator->parent_key, $findoperator->ownedBy, '500', 'Error callback, main apikey: '.$findoperatorParent->apikey_parent.', sub-operator id '.$findoperator->id.', operator callback url '.$url.', txid '.$transactionRef.', player '.$playerId, $url);
 
-
-                $OperatorTransactions->update(['callback_state' => 0, 'rawdata' => json_encode($error)]);
-            }
-
+        } else {
+            $error = array('error' => 'Error callback, main apikey: '.$findoperatorParent->apikey_parent.', sub-operator id '.$findoperator->id.', operator callback url '.$url, 'txid' => $transactionRef, 'player' => $playerId);
+            CallbackErrors::insertCallbackError($findoperator->parent_key, $findoperator->ownedBy, '500', 'Error callback, main apikey: '.$findoperatorParent->apikey_parent.', sub-operator id '.$findoperator->id.', operator callback url '.$url.', txid '.$transactionRef.', player '.$playerId, $url);
+            $OperatorTransactions->update(['callback_state' => 0, 'rawdata' => json_encode($error)]);
+        }
     }
 
    /**
@@ -230,9 +249,6 @@ class CallbackController extends \App\Http\Controllers\Controller
                 'jsonrpc' => '2.0'
             ])->setStatusCode(200);
     }
-
-
-
 }
 
 
